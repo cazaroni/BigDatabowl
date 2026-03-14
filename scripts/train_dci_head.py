@@ -26,12 +26,16 @@ DIS_LAMBDA = 1.0
 # CONFIGURATION
 # -----------------------------------------------------------
 
-BASE_DIR = "/lustre/home/dante/compartido"
-RAW_DIR = "/lustre/proyectos/p037/datasets/raw/114239_nfl_competition_files_published_analytics_final"
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
+WORKSPACE_ROOT = os.path.dirname(PROJECT_ROOT)
 
-METRICS_PATH = f"{BASE_DIR}/metrics/metrics_playlevel_baseline.parquet"
-SUPP_PATH = f"{RAW_DIR}/supplementary_data.csv"
-OUT_PATH = f"{BASE_DIR}/metrics/metrics_playlevel_supervised.parquet"
+BASE_DIR = os.getenv("BASE_DIR", WORKSPACE_ROOT)
+RAW_DIR = os.getenv("RAW_DIR", PROJECT_ROOT)
+
+METRICS_PATH = os.getenv("METRICS_PATH", os.path.join(WORKSPACE_ROOT, "metrics_playlevel_baseline.parquet"))
+SUPP_PATH = os.getenv("SUPP_PATH", os.path.join(PROJECT_ROOT, "supplementary_data.csv"))
+OUT_PATH = os.getenv("OUT_PATH", os.path.join(PROJECT_ROOT, "metrics_playlevel_supervised.parquet"))
 
 SEED = 42
 
@@ -163,10 +167,12 @@ output_cols = [
     'cluster_id'
 ]
 
+os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
 pass_df[output_cols].to_parquet(OUT_PATH, index=False)
 print(f"\n[INFO] Final Optimized Metrics saved to: {OUT_PATH}")
 
 
 MODEL_OUT = f"{BASE_DIR}/models/dci_calibrator.pkl"
+os.makedirs(os.path.dirname(MODEL_OUT), exist_ok=True)
 joblib.dump(clf, MODEL_OUT)
 print(f"[INFO] Saved DCI Calibrator model to: {MODEL_OUT}")

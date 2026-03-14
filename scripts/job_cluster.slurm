@@ -34,8 +34,8 @@ module load rocm/6.2.3
 # ---------------------------------------------------------
 export PYTHON_BIN="/lustre/proyectos/p037/env_bdb/bin/python"
 
-# Add local source folder to Python path
-export PYTHONPATH="/lustre/home/dante/BigDataBowl/src:$PYTHONPATH"
+# Add project root to Python path
+export PYTHONPATH="/lustre/home/dante/BigDataBowl:$PYTHONPATH"
 
 # Link dynamic libraries for GPU support
 export LD_LIBRARY_PATH="/lustre/proyectos/p037/env_bdb/lib:$LD_LIBRARY_PATH"
@@ -47,13 +47,13 @@ $PYTHON_BIN --version
 # ---------------------------------------------------------
 # 3. Navigate to Project Directory
 # ---------------------------------------------------------
-cd /lustre/home/dante/BigDataBowl/src
+cd /lustre/home/dante/BigDataBowl
 
 # ---------------------------------------------------------
 # 4. Execute Clustering Script
 # ---------------------------------------------------------
 echo "Running cluster_embeddings.py..."
-$PYTHON_BIN cluster_embeddings.py
+$PYTHON_BIN scripts/cluster_embeddings.py
 
 echo "--- Cluster Ensemble Completed ---"
 date

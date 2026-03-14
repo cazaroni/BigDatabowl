@@ -31,11 +31,11 @@ PYTHON_EXEC=/lustre/proyectos/p037/env_bdb/bin/python3.9
 
 # --- 2. Execution ---
 
-# Navigate to source directory
-cd /lustre/home/dante/BigDataBowl/src
+# Navigate to project directory
+cd /lustre/home/dante/BigDataBowl
 
 echo "Running extract_embeddings.py..."
-$PYTHON_EXEC extract_embeddings.py
+$PYTHON_EXEC scripts/extract_embeddings.py
 
 echo "--- Extraction Completed ---"
 date

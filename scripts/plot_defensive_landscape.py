@@ -30,18 +30,29 @@ OUTPUTS
 import os
 import numpy as np
 import pandas as pd
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from scipy.spatial import ConvexHull
 
 # -------------------------------------------------------
-# 1. CONFIGURATION (SERVER / YUCA)
+# 1. CONFIGURATION
 # -------------------------------------------------------
-METRICS_DIR = "/lustre/home/dante/compartido/metrics"
-RAW_DATA_DIR = "/lustre/proyectos/p037/datasets/raw/114239_nfl_competition_files_published_analytics_final"
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
 
-METRICS_PATH = os.path.join(METRICS_DIR, "metrics_playlevel_supervised.parquet")
-SUPP_PATH = os.path.join(RAW_DATA_DIR, "supplementary_data.csv")
-OUTPUT_FILE = os.path.join(METRICS_DIR, "defensive_performance_advanced.png")
+METRICS_PATH = os.getenv(
+    "SUPERVISED_METRICS_PATH",
+    os.path.join(PROJECT_ROOT, "metrics_playlevel_supervised.parquet"),
+)
+SUPP_PATH = os.getenv(
+    "SUPPLEMENTARY_PATH",
+    os.path.join(PROJECT_ROOT, "supplementary_data.csv"),
+)
+OUTPUT_FILE = os.getenv(
+    "LANDSCAPE_OUTPUT_FILE",
+    os.path.join(PROJECT_ROOT, "imgs", "defensive_performance_advanced.png"),
+)
 
 # Visualization Parameters
 TOP_N_LABELS = 10

@@ -23,12 +23,12 @@ echo "--- Starting preprocessing job ---"
 
 # --- Commands to execute ---
 
-# 1. Navigate to the script directory
+# 1. Navigate to project directory
 cd /lustre/home/dante/BigDataBowl
 
 # 2. Run the Python script USING THE ENVIRONMENT PYTHON
 #    (This is the ONLY line that executes Python)
 echo "Running Python script with env_bdb environment..."
-/lustre/proyectos/p037/env_bdb/bin/python src/preprocess_data.py
+/lustre/proyectos/p037/env_bdb/bin/python scripts/preprocess_data.py
 
 echo "--- Job finished ---"

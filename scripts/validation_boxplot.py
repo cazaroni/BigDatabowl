@@ -23,6 +23,8 @@ Workflow:
 """
 
 import pandas as pd
+import matplotlib
+matplotlib.use('Agg')
 import seaborn as sns
 import matplotlib.pyplot as plt
 import os
@@ -30,13 +32,14 @@ import os
 # -------------------------------------------------------
 # 1. CONFIGURATION
 # -------------------------------------------------------
-# Base directories
-METRICS_DIR = "/lustre/proyectos/p037/metrics"
-RAW_DATA_DIR = "/lustre/proyectos/p037/datasets/raw/114239_nfl_competition_files_published_analytics_final"
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
 
 # Input files
-METRICS_PATH = os.path.join(METRICS_DIR, "metrics_playlevel_supervised.parquet")
-SUPP_PATH = os.path.join(RAW_DATA_DIR, "supplementary_data.csv")
+METRICS_PATH = os.getenv(
+    "SUPERVISED_METRICS_PATH",
+    os.path.join(PROJECT_ROOT, "metrics_playlevel_supervised.parquet"),
+)
 
 # Visualization style (publication-friendly)
 sns.set_theme(style="whitegrid", context="talk")
@@ -129,7 +132,10 @@ plt.suptitle(
 plt.tight_layout()
 
 # Save high-resolution figure (Kaggle / paper ready)
-output_file = "metric_validation_boxplot.png"
+output_file = os.getenv(
+    "VALIDATION_BOXPLOT_OUTPUT",
+    os.path.join(PROJECT_ROOT, "imgs", "metric_validation_boxplot.png"),
+)
 plt.savefig(output_file, dpi=300, bbox_inches='tight')
 
 print(f"Plot saved to: {output_file}")

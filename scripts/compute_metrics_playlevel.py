@@ -31,11 +31,15 @@ from sklearn.metrics import pairwise_distances
 # CONFIGURATION
 # -----------------------------------------------------------
 
-METADATA_PATH = "/lustre/home/dante/compartido/embeddings/embeddings_playlevel.parquet"
-UMAP_PATH = "/lustre/home/dante/compartido/clusters/UMAP_embeddings.npy"
-PCA_PATH = "/lustre/home/dante/compartido/clusters/PCA_embeddings.npy"
-AIDEAL_PATH = "/lustre/home/dante/compartido/clusters/final/A_ideal_best.parquet"
-OUT_PATH = "/lustre/home/dante/compartido/metrics/metrics_playlevel_baseline.parquet"
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
+WORKSPACE_ROOT = os.path.dirname(PROJECT_ROOT)
+
+METADATA_PATH = os.getenv("METADATA_PATH", os.path.join(WORKSPACE_ROOT, "embeddings_playlevel.parquet"))
+UMAP_PATH = os.getenv("UMAP_PATH", os.path.join(WORKSPACE_ROOT, "UMAP_embeddings.npy"))
+PCA_PATH = os.getenv("PCA_PATH", os.path.join(WORKSPACE_ROOT, "PCA_embeddings.npy"))
+AIDEAL_PATH = os.getenv("AIDEAL_PATH", os.path.join(WORKSPACE_ROOT, "A_ideal_best.parquet"))
+OUT_PATH = os.getenv("OUT_PATH", os.path.join(WORKSPACE_ROOT, "metrics_playlevel_baseline.parquet"))
 
 DCI_LAMBDA = 1.0
 DIS_LAMBDA = 1.0

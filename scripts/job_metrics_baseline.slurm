@@ -27,8 +27,8 @@ export PATH="/lustre/proyectos/p037/env_bdb/bin:$PATH"
 # Link dynamic libraries
 export LD_LIBRARY_PATH="/lustre/proyectos/p037/env_bdb/lib:$LD_LIBRARY_PATH"
 
-# Ensure Python can find your local modules in 'src'
-export PYTHONPATH="/lustre/home/dante/BigDataBowl/src:$PYTHONPATH"
+# Ensure Python can find your local modules in project root
+export PYTHONPATH="/lustre/home/dante/BigDataBowl:$PYTHONPATH"
 
 # Diagnostic checks
 echo "Active Python executable:"
@@ -37,11 +37,11 @@ python --version
 
 # --- 2. Execution ---
 
-# Navigate to source directory
-cd /lustre/home/dante/BigDataBowl/src
+# Navigate to project directory
+cd /lustre/home/dante/BigDataBowl
 
 echo "Running compute_metrics_playlevel.py..."
-python compute_metrics_playlevel.py
+python scripts/compute_metrics_playlevel.py
 
 echo "--- Phase 4.2 Completed ---"
 date

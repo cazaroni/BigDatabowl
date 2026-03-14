@@ -33,6 +33,8 @@ OUTPUTS
 """
 
 import pandas as pd
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 import os
@@ -40,14 +42,18 @@ import os
 # -------------------------------------------------------
 # 1. CONFIGURATION
 # -------------------------------------------------------
-METRICS_DIR = "/lustre/proyectos/p037/metrics"
-RAW_DATA_DIR = "/lustre/proyectos/p037/datasets/raw/114239_nfl_competition_files_published_analytics_final"
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
 
-METRICS_PATH = os.path.join(METRICS_DIR, "metrics_playlevel_supervised.parquet")
-# Supplementary path defined for consistency, though not strictly used in this specific visualization
-SUPP_PATH = os.path.join(RAW_DATA_DIR, "supplementary_data.csv")
+METRICS_PATH = os.getenv(
+    "SUPERVISED_METRICS_PATH",
+    os.path.join(PROJECT_ROOT, "metrics_playlevel_supervised.parquet"),
+)
 
-OUTPUT_FILE = "epa_correlation_regplot.png"
+OUTPUT_FILE = os.getenv(
+    "SCATTER_OUTPUT_FILE",
+    os.path.join(PROJECT_ROOT, "imgs", "epa_correlation_regplot.png"),
+)
 
 # -------------------------------------------------------
 # 2. DATA LOADING
@@ -83,6 +89,9 @@ print(f"    -> Filtered {original_len - len(df_clean)} outliers (EPA < -5 or > 5
 # 4. HELPER FUNCTION FOR REGRESSION
 # -------------------------------------------------------
 def plot_regression(ax, x_data, y_data, color_scatter, color_line, title, xlabel):
+    def pretty_metric(value):
+        return f"{value:.3e}" if abs(value) < 1e-3 else f"{value:.3f}"
+
     # 1. Plot the Scatter (Raw Data)
     # Alpha is extremely low (0.15) because we likely have thousands of dots
     ax.scatter(x_data, y_data, alpha=0.15, c=color_scatter, s=15, edgecolors='none', label='Individual Plays')
@@ -96,13 +105,25 @@ def plot_regression(ax, x_data, y_data, color_scatter, color_line, title, xlabel
     y_pred = slope * x_range + intercept
     
     # 3. Plot the Regression Line
-    ax.plot(x_range, y_pred, color=color_line, linewidth=3, linestyle='--', label=f'Trend (Slope: {slope:.3f})')
+    ax.plot(
+        x_range,
+        y_pred,
+        color=color_line,
+        linewidth=3,
+        linestyle='--',
+        label=f'Trend (Slope: {pretty_metric(slope)})'
+    )
 
     # 4. Calculate Correlation (Pearson r)
     correlation = x_data.corr(y_data)
     
     # 5. Styling
-    ax.set_title(f"{title}\nCorrelation (r): {correlation:.3f}", fontsize=14, fontweight='bold', pad=15)
+    ax.set_title(
+        f"{title}\nCorrelation (r): {pretty_metric(correlation)}",
+        fontsize=14,
+        fontweight='bold',
+        pad=15,
+    )
     ax.set_xlabel(xlabel, fontsize=12)
     ax.set_ylabel("Offensive EPA (Expected Points Added)", fontsize=12)
     ax.grid(True, alpha=0.3)
