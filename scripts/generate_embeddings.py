@@ -31,7 +31,7 @@ if str(MODEL_DIR) not in sys.path:
     sys.path.insert(0, str(MODEL_DIR))
 
 # Import model architecture
-from train_ssl import DynamicEncoder, HIDDEN_DIM, IN_DIM
+from train_ssl import DynamicEncoder, HIDDEN_DIM, IN_DIM, unpack_checkpoint_state
 from dataset_dynamic import DynamicPlayDataset, build_graph_from_frame, PROCESSED_PATH
 
 # -------------------------------------------------------
@@ -54,6 +54,7 @@ _model_candidates = [
 ]
 MODEL_PATH = _first_existing_path(_model_candidates)
 OUT_PATH = os.getenv("OUT_PATH", str(PROJECT_ROOT / "embeddings_playlevel.parquet"))
+ENCODER_TYPE = os.getenv("ENCODER_TYPE", "rgcn").strip().lower()
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -74,19 +75,20 @@ def main():
 
     # 2. Load Model
     print(f"[INFO] Loading backbone from {MODEL_PATH}...")
-    encoder = DynamicEncoder(in_dim=IN_DIM, hidden_dim=HIDDEN_DIM).to(DEVICE)
+    encoder = DynamicEncoder(in_dim=IN_DIM, hidden_dim=HIDDEN_DIM, encoder_type=ENCODER_TYPE).to(DEVICE)
     
     try:
-        state_dict = torch.load(MODEL_PATH, map_location=DEVICE)
-        # Handle potential prefix issues in state_dict keys
-        new_state_dict = {}
-        for k, v in state_dict.items():
-            if k.startswith("encoder."):
-                new_state_dict[k.replace("encoder.", "")] = v
-            else:
-                new_state_dict[k] = v
-        encoder.load_state_dict(new_state_dict, strict=False)
-        print("[INFO] Model weights loaded successfully.")
+        state = torch.load(MODEL_PATH, map_location=DEVICE)
+        state_dict, metadata = unpack_checkpoint_state(state)
+        ckpt_encoder_type = str(metadata.get("encoder_type", "")).lower()
+        if ckpt_encoder_type and ckpt_encoder_type != ENCODER_TYPE:
+            print(
+                f"[WARN] Requested encoder_type={ENCODER_TYPE} but checkpoint metadata says {ckpt_encoder_type}. "
+                "Loading may fail if architectures differ."
+            )
+
+        encoder.load_state_dict(state_dict, strict=False)
+        print(f"[INFO] Model weights loaded successfully for encoder_type={ENCODER_TYPE}.")
     except Exception as e:
         print(f"[CRITICAL] Could not load model: {e}")
         return

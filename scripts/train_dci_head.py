@@ -14,7 +14,7 @@ Improvements:
 import pandas as pd
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
-from sklearn.model_selection import cross_val_predict
+from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from sklearn.metrics import roc_auc_score
 from sklearn.preprocessing import OrdinalEncoder
 import os
@@ -68,6 +68,7 @@ merged = df.merge(supp, on=["game_id", "play_id"], how="inner")
 # Filter Pass Plays
 valid_pass_types = ['C', 'I', 'S', 'IN']
 pass_df = merged[merged['pass_result'].isin(valid_pass_types)].copy()
+pass_df = pass_df.sort_values(['game_id', 'play_id']).reset_index(drop=True)
 
 print(f"[INFO] Dataset filtered. Analyzing {len(pass_df)} valid pass plays.")
 
@@ -126,8 +127,9 @@ clf = HistGradientBoostingClassifier(
 
 # Cross-Validation Predictions
 print("[INFO] Generating calibrated DCI scores via 5-Fold CV...")
+cv_splitter = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEED)
 dci_probs = cross_val_predict(
-    clf, X, y, cv=5, method='predict_proba'
+    clf, X, y, cv=cv_splitter, method='predict_proba'
 )[:, 1]
 
 # Fit final model

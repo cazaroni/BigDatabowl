@@ -26,7 +26,7 @@ if str(MODEL_DIR) not in sys.path:
     sys.path.insert(0, str(MODEL_DIR))
 
 try:
-    from train_ssl import DynamicEncoder, HIDDEN_DIM, IN_DIM, device
+    from train_ssl import DynamicEncoder, HIDDEN_DIM, IN_DIM, device, unpack_checkpoint_state
     from dataset_dynamic import DynamicPlayDataset, build_graph_from_frame, PROCESSED_PATH
 except ImportError as e:
     raise ImportError("Could not import train/data modules from BigDatabowl/model.") from e
@@ -49,6 +49,7 @@ _model_candidates = [
 ]
 BACKBONE_PATH = _first_existing_path(_model_candidates)
 OUTPUT_PATH = os.getenv("OUTPUT_PATH", str(PROJECT_ROOT / "embeddings_playlevel.parquet"))
+ENCODER_TYPE = os.getenv("ENCODER_TYPE", "rgcn").strip().lower()
 
 
 def main() -> None:
@@ -66,22 +67,21 @@ def main() -> None:
     print(f"[INFO] Loaded plays: {len(dataset.plays)}")
 
     print(f"[INFO] Loading backbone model from: {BACKBONE_PATH}")
-    encoder = DynamicEncoder(in_dim=IN_DIM, hidden_dim=HIDDEN_DIM).to(device)
+    encoder = DynamicEncoder(in_dim=IN_DIM, hidden_dim=HIDDEN_DIM, encoder_type=ENCODER_TYPE).to(device)
 
     state = torch.load(BACKBONE_PATH, map_location=device)
-    if isinstance(state, dict):
-        remapped = {}
-        for k, v in state.items():
-            if k.startswith("encoder."):
-                remapped[k.replace("encoder.", "")] = v
-            else:
-                remapped[k] = v
-        encoder.load_state_dict(remapped, strict=False)
-    else:
-        encoder.load_state_dict(state)
+    remapped, metadata = unpack_checkpoint_state(state)
+    ckpt_encoder_type = str(metadata.get("encoder_type", "")).lower()
+    if ckpt_encoder_type and ckpt_encoder_type != ENCODER_TYPE:
+        print(
+            f"[WARN] Requested encoder_type={ENCODER_TYPE} but checkpoint metadata says {ckpt_encoder_type}. "
+            "Loading may fail if architectures differ."
+        )
+
+    encoder.load_state_dict(remapped, strict=False)
 
     encoder.eval()
-    print("[INFO] Backbone loaded in EVAL mode.")
+    print(f"[INFO] Backbone loaded in EVAL mode with encoder_type={ENCODER_TYPE}.")
 
     rows = []
     empty_graph_count = 0

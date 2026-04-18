@@ -15,6 +15,7 @@ import math
 import random
 import argparse
 from pathlib import Path
+from typing import Dict, Tuple
 from tqdm import tqdm
 import matplotlib.pyplot as plt
 import numpy as np
@@ -25,12 +26,12 @@ import torch.nn.functional as F
 from torch.cuda.amp import autocast, GradScaler
 
 # PyG
-from torch_geometric.nn import RGCNConv, TransformerConv
+from torch_geometric.nn import GCNConv, RGCNConv, TransformerConv
 from torch_geometric.data import Data
 
 # Import Data Helpers
 try:
-    from dataset_dynamic import get_dataloader, build_graphs_from_batch
+    from dataset_dynamic import PROCESSED_PATH, get_dataloader, build_graphs_from_batch
 except ImportError as e:
     raise ImportError("Check dataset_dynamic.py exists.") from e
 
@@ -58,17 +59,52 @@ TEMPERATURE = 0.1
 GRAD_CLIP = 2.0
 SEED = 42
 CHECKPOINT_EVERY = 10
+DEFAULT_ENCODER_TYPE = "rgcn"
 
 POS_IDX = [0, 1] # x, y
 
+def set_global_seed(seed: int) -> None:
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+    random.seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
 # Reproducibility
-torch.manual_seed(SEED)
-np.random.seed(SEED)
-random.seed(SEED)
+set_global_seed(SEED)
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 AMP_ENABLED = device.type == "cuda"
 print(f"[INFO] Running on device: {device}")
+
+
+def _ensure_parent_dir(path: str) -> None:
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+
+def unpack_checkpoint_state(raw_state: dict) -> Tuple[Dict[str, torch.Tensor], Dict[str, object]]:
+    """Normalize checkpoint format and strip optional `encoder.` key prefixes."""
+    metadata: Dict[str, object] = {}
+    state_dict = raw_state
+
+    if isinstance(raw_state, dict) and "state_dict" in raw_state:
+        state_dict = raw_state["state_dict"]
+        metadata = {k: v for k, v in raw_state.items() if k != "state_dict"}
+
+    if not isinstance(state_dict, dict):
+        raise TypeError("Invalid checkpoint format: state_dict must be a dict.")
+
+    remapped = {}
+    for key, value in state_dict.items():
+        if key.startswith("encoder."):
+            remapped[key.replace("encoder.", "", 1)] = value
+        else:
+            remapped[key] = value
+
+    return remapped, metadata
 
 
 # -----------------------------------------------------------
@@ -142,16 +178,37 @@ def graph_augment(g: Data):
 # -----------------------------------------------------------
 
 class DynamicEncoder(nn.Module):
-    def __init__(self, in_dim, hidden_dim, num_relations=NUM_RELATIONS, transformer_heads=4):
+    def __init__(
+        self,
+        in_dim,
+        hidden_dim,
+        num_relations=NUM_RELATIONS,
+        transformer_heads=4,
+        encoder_type: str = DEFAULT_ENCODER_TYPE,
+    ):
         super().__init__()
-        self.rgcn1 = RGCNConv(in_dim, hidden_dim, num_relations)
-        self.rgcn2 = RGCNConv(hidden_dim, hidden_dim, num_relations)
+        self.encoder_type = encoder_type.lower().strip()
+        if self.encoder_type not in {"rgcn", "gcn"}:
+            raise ValueError(f"Unsupported encoder_type '{encoder_type}'. Use 'rgcn' or 'gcn'.")
+
+        if self.encoder_type == "rgcn":
+            self.conv1 = RGCNConv(in_dim, hidden_dim, num_relations)
+            self.conv2 = RGCNConv(hidden_dim, hidden_dim, num_relations)
+        else:
+            self.conv1 = GCNConv(in_dim, hidden_dim)
+            self.conv2 = GCNConv(hidden_dim, hidden_dim)
+
         self.trans = TransformerConv(hidden_dim, hidden_dim // transformer_heads, heads=transformer_heads)
         self.gru = nn.GRUCell(hidden_dim, hidden_dim)
 
     def forward(self, x, edge_index, edge_type=None, h_prev=None):
-        h = F.relu(self.rgcn1(x, edge_index, edge_type))
-        h = F.relu(self.rgcn2(h, edge_index, edge_type))
+        if self.encoder_type == "rgcn":
+            h = F.relu(self.conv1(x, edge_index, edge_type))
+            h = F.relu(self.conv2(h, edge_index, edge_type))
+        else:
+            h = F.relu(self.conv1(x, edge_index))
+            h = F.relu(self.conv2(h, edge_index))
+
         h = self.trans(h, edge_index)
         if h_prev is not None:
             h = self.gru(h, h_prev)
@@ -186,7 +243,20 @@ def info_nce_loss(z1, z2, tau=TEMPERATURE):
     loss = 0.5 * (F.cross_entropy(logits, labels) + F.cross_entropy(logits.T, labels))
     return torch.nan_to_num(loss, nan=0.0)
 
-def train_loop(encoder, proj_head, recon_head, dataloader, optimizer, scaler, scheduler, epochs, device):
+def train_loop(
+    encoder,
+    proj_head,
+    recon_head,
+    dataloader,
+    optimizer,
+    scaler,
+    scheduler,
+    epochs,
+    device,
+    mask_prob,
+    checkpoint_every,
+    out_backbone,
+):
     encoder.train(); proj_head.train(); recon_head.train()
     loss_history = []
 
@@ -211,7 +281,7 @@ def train_loop(encoder, proj_head, recon_head, dataloader, optimizer, scaler, sc
             for g in graphs_t:
                 g = g.to(device)
                 v1, v2 = graph_augment(g), graph_augment(g)
-                node_mask = torch.rand(v1.x.size(0), device=device) < MASK_PROB
+                node_mask = torch.rand(v1.x.size(0), device=device) < mask_prob
 
                 with autocast(enabled=AMP_ENABLED):
                     h1 = encoder(v1.x, v1.edge_index, getattr(v1, "edge_type", None))
@@ -244,29 +314,102 @@ def train_loop(encoder, proj_head, recon_head, dataloader, optimizer, scaler, sc
         loss_history.append(epoch_loss)
         if scheduler: scheduler.step()
 
-        if epoch % CHECKPOINT_EVERY == 0:
-            torch.save(encoder.state_dict(), f"{OUT_BACKBONE}.ckpt_epoch{epoch}")
-    
-    torch.save(encoder.state_dict(), OUT_BACKBONE)
+        if checkpoint_every > 0 and epoch % checkpoint_every == 0:
+            ckpt_path = f"{out_backbone}.ckpt_epoch{epoch}"
+            _ensure_parent_dir(ckpt_path)
+            torch.save(
+                {
+                    "state_dict": encoder.state_dict(),
+                    "encoder_type": encoder.encoder_type,
+                    "epoch": epoch,
+                },
+                ckpt_path,
+            )
+
+    _ensure_parent_dir(out_backbone)
+    torch.save(
+        {
+            "state_dict": encoder.state_dict(),
+            "encoder_type": encoder.encoder_type,
+            "epoch": epochs,
+        },
+        out_backbone,
+    )
+
     return loss_history
 
+
+def save_loss_plot(loss_history, out_loss_plot):
+    if not out_loss_plot:
+        return
+
+    _ensure_parent_dir(out_loss_plot)
+    plt.figure(figsize=(9, 5))
+    plt.plot(np.arange(1, len(loss_history) + 1), loss_history, linewidth=2)
+    plt.xlabel("Epoch")
+    plt.ylabel("Loss")
+    plt.title("SSL Training Loss")
+    plt.grid(alpha=0.25)
+    plt.tight_layout()
+    plt.savefig(out_loss_plot, dpi=200, bbox_inches="tight")
+    plt.close()
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Train SSL backbone with configurable graph encoder type.")
+    parser.add_argument("--encoder-type", choices=["rgcn", "gcn"], default=os.getenv("ENCODER_TYPE", DEFAULT_ENCODER_TYPE))
+    parser.add_argument("--parquet-path", default=os.getenv("PARQUET_PATH", PROCESSED_PATH))
+    parser.add_argument("--out-backbone", default=os.getenv("OUT_BACKBONE", OUT_BACKBONE))
+    parser.add_argument("--out-loss-plot", default=os.getenv("OUT_LOSS_PLOT", OUT_LOSS_PLOT))
+    parser.add_argument("--epochs", type=int, default=int(os.getenv("EPOCHS", str(EPOCHS))))
+    parser.add_argument("--batch-size", type=int, default=int(os.getenv("BATCH_SIZE", str(BATCH_SIZE))))
+    parser.add_argument("--lr", type=float, default=float(os.getenv("LR", str(LR))))
+    parser.add_argument("--weight-decay", type=float, default=float(os.getenv("WEIGHT_DECAY", str(WEIGHT_DECAY))))
+    parser.add_argument("--num-workers", type=int, default=int(os.getenv("NUM_WORKERS", "4")))
+    parser.add_argument("--seed", type=int, default=int(os.getenv("SEED", str(SEED))))
+    parser.add_argument("--checkpoint-every", type=int, default=int(os.getenv("CHECKPOINT_EVERY", str(CHECKPOINT_EVERY))))
+    parser.add_argument("--mask-prob", type=float, default=float(os.getenv("MASK_PROB", str(MASK_PROB))))
+    return parser.parse_args()
+
 def main():
+    args = parse_args()
+    set_global_seed(args.seed)
+
+    print(f"[INFO] encoder_type={args.encoder_type}, epochs={args.epochs}, batch_size={args.batch_size}")
+    print(f"[INFO] parquet_path={args.parquet_path}")
+    print(f"[INFO] out_backbone={args.out_backbone}")
+
     train_loader = get_dataloader(
-        batch_size=BATCH_SIZE,
-        num_workers=int(os.getenv("NUM_WORKERS", "4")),
+        parquet_path=args.parquet_path,
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
         shuffle=True,
     )
 
-    encoder = DynamicEncoder(IN_DIM, HIDDEN_DIM).to(device)
+    encoder = DynamicEncoder(IN_DIM, HIDDEN_DIM, encoder_type=args.encoder_type).to(device)
     proj = ProjectionHead(HIDDEN_DIM, PROJ_DIM).to(device)
     recon = ReconstructionHead(HIDDEN_DIM, IN_DIM).to(device)
     
     params = list(encoder.parameters()) + list(proj.parameters()) + list(recon.parameters())
-    optimizer = torch.optim.AdamW(params, lr=LR, weight_decay=WEIGHT_DECAY)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS)
+    optimizer = torch.optim.AdamW(params, lr=args.lr, weight_decay=args.weight_decay)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
     scaler = GradScaler(enabled=AMP_ENABLED)
 
-    train_loop(encoder, proj, recon, train_loader, optimizer, scaler, scheduler, EPOCHS, device)
+    loss_history = train_loop(
+        encoder,
+        proj,
+        recon,
+        train_loader,
+        optimizer,
+        scaler,
+        scheduler,
+        args.epochs,
+        device,
+        args.mask_prob,
+        args.checkpoint_every,
+        args.out_backbone,
+    )
+    save_loss_plot(loss_history, args.out_loss_plot)
 
 if __name__ == "__main__":
     main()
