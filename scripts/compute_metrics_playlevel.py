@@ -106,16 +106,22 @@ spacing_proxy = np.exp(-dist_to_centroid)
 # Integrity Proxy: Measures 'Tactical Clarity' (Ambiguity).
 integrity_proxy = (dist_to_second - dist_to_centroid) / (dist_to_second + 1e-6)
 
-# Baseline Metrics (Formula-aligned)
-# DCI = exp(-lambda * ||z - mu_tight||^2)
-# Here dist_to_centroid is ||z - mu_tight|| in latent space.
-dci_base = np.exp(-DCI_LAMBDA * (dist_to_centroid ** 2))
+# -----------------------------------------------------------
+# Baseline Metrics (original formulas from repository history)
+# DCI (Defensive Coverage Index): purely geometric
+#     DCI = exp(-alpha * distance)
+# DIS (Defensive Integrity Score): structural + clarity mix
+#     DIS = (beta * spacing + gamma * integrity) / 2
+alpha = DCI_LAMBDA
+beta = 1.0
+gamma = 1.0
 
-# DIS = 1 - tanh(lambda * ||A_obs - A_ideal||_F)
-# In this pipeline, embeddings/centroids are flattened latent structural vectors,
-# so the Frobenius norm between matrix forms is equivalent to the L2 norm here.
+# DCI: Geometric Coverage Quality (inverse exponential decay)
+dci_base = np.exp(-alpha * dist_to_centroid)
+
+# DIS: Combine spacing and integrity proxies (unoptimized baseline)
 structural_decay_frob = dist_to_centroid
-dis_base = 1.0 - np.tanh(DIS_LAMBDA * structural_decay_frob)
+dis_base = (beta * spacing_proxy + gamma * integrity_proxy) / 2.0
 
 
 # -----------------------------------------------------------

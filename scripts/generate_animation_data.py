@@ -17,13 +17,22 @@ Output:
     - CSV file containing enriched tracking data for the target play.
 """
 
+import os
+import sys
+
 import torch
 import pandas as pd
 import numpy as np
 from torch_geometric.data import Data
 
 # Import Architecture
-from train_ssl import DynamicEncoder, HIDDEN_DIM, IN_DIM
+try:
+    from train_ssl import DynamicEncoder, HIDDEN_DIM, IN_DIM
+except ImportError:
+    model_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "model")
+    if model_dir not in sys.path:
+        sys.path.insert(0, model_dir)
+    from train_ssl import DynamicEncoder, HIDDEN_DIM, IN_DIM
 
 # -----------------------------------------------------------
 # CONFIGURATION
@@ -31,8 +40,17 @@ from train_ssl import DynamicEncoder, HIDDEN_DIM, IN_DIM
 
 TARGET_GAME_ID = 2023090700
 TARGET_PLAY_ID = 101
-RAW_DATA = "/lustre/proyectos/p037/datasets/processed/plays_processed.parquet"
-MODEL_PATH = "/lustre/home/dante/compartido/models/backbone_ssl.pth"
+_default_local_processed = os.path.abspath(
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "..", "plays_processed.parquet")
+)
+RAW_DATA = os.getenv(
+    "RAW_DATA",
+    _default_local_processed if os.path.exists(_default_local_processed) else "/lustre/proyectos/p037/datasets/processed/plays_processed.parquet",
+)
+MODEL_PATH = os.getenv(
+    "MODEL_PATH",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "model", "backbone_ssl.pth"),
+)
 OUT_CSV = f"animation_data_{TARGET_GAME_ID}_{TARGET_PLAY_ID}.csv"
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 

@@ -1,123 +1,147 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # coding: utf-8
 
 """
 Phase 2 — Embedding Extraction
 ==============================
 
-This module utilizes the Self-Supervised Learning (SSL) backbone trained in Phase 1
-to transform raw player tracking data into dense vector representations (embeddings).
-
-Process:
-    1. Loads the pre-trained 'DynamicEncoder' model weights.
-    2. Iterates through the play dataset using the dynamic graph builder.
-    3. Extracts the latent feature vector (embedding) for each play.
-    4. Exports the embeddings to a Parquet file for downstream tasks.
-
-Dependencies:
-    - train_ssl.py: Model architecture definition.
-    - dataset_dynamic.py: Data loading and graph construction logic.
+Extracts one play-level embedding per play from the first available frame.
+This script is robust to local/HPC paths and preserves game/play/frame keys.
 """
 
-import sys
-# Adjust path to include local source modules if necessary
-sys.path.append(os.getcwd())
-
 import os
-import torch
+import sys
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
+import torch
 from tqdm import tqdm
-from torch_geometric.data import Data
 
-# -----------------------------------------------------------
-# CONFIGURATION
-# -----------------------------------------------------------
+SCRIPT_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = SCRIPT_DIR.parent
+MODEL_DIR = PROJECT_ROOT / "model"
 
-BACKBONE_PATH = "/lustre/home/dante/compartido/models/backbone_ssl.pth"
-OUTPUT_PATH = "/lustre/home/dante/compartido/embeddings/embeddings_playlevel.parquet"
+if str(MODEL_DIR) not in sys.path:
+    sys.path.insert(0, str(MODEL_DIR))
 
-# Ensure output directory exists
-os.makedirs(os.path.dirname(OUTPUT_PATH), exist_ok=True)
-
-# Import Architecture & Data Helpers
 try:
-    from train_ssl import DynamicEncoder, HIDDEN_DIM, build_graphs_from_batch, dataloader, device
+    from train_ssl import DynamicEncoder, HIDDEN_DIM, IN_DIM, device
+    from dataset_dynamic import DynamicPlayDataset, build_graph_from_frame, PROCESSED_PATH
 except ImportError as e:
-    raise ImportError("Could not import modules from train_ssl.py. Check your python path.") from e
+    raise ImportError("Could not import train/data modules from BigDatabowl/model.") from e
 
 
-# -----------------------------------------------------------
-# MODEL LOADING
-# -----------------------------------------------------------
+def _first_existing_path(candidates):
+    for c in candidates:
+        if c and os.path.exists(c):
+            return c
+    return None
 
-print(f"[INFO] Loading backbone model from: {BACKBONE_PATH}")
-encoder = DynamicEncoder(in_dim=6, hidden_dim=HIDDEN_DIM).to(device)
 
-if os.path.exists(BACKBONE_PATH):
+DATA_PATH = os.getenv("DATA_PATH", PROCESSED_PATH)
+_model_candidates = [
+    os.getenv("BACKBONE_PATH", "").strip(),
+    str(PROJECT_ROOT / "models" / "backbone_ssl.pth"),
+    str(PROJECT_ROOT / "models" / "backbone_ssl_final.pth"),
+    "/lustre/home/dante/compartido/models/backbone_ssl.pth",
+    "/lustre/home/dante/compartido/models/backbone_ssl_final.pth",
+]
+BACKBONE_PATH = _first_existing_path(_model_candidates)
+OUTPUT_PATH = os.getenv("OUTPUT_PATH", str(PROJECT_ROOT / "embeddings_playlevel.parquet"))
+
+
+def main() -> None:
+    if BACKBONE_PATH is None:
+        print("[CRITICAL] Could not locate a backbone checkpoint. Checked:")
+        for c in _model_candidates:
+            if c:
+                print(f"  - {c}")
+        return
+
+    os.makedirs(os.path.dirname(OUTPUT_PATH), exist_ok=True)
+
+    print(f"[INFO] Loading dataset from: {DATA_PATH}")
+    dataset = DynamicPlayDataset(DATA_PATH, seq_len=1)
+    print(f"[INFO] Loaded plays: {len(dataset.plays)}")
+
+    print(f"[INFO] Loading backbone model from: {BACKBONE_PATH}")
+    encoder = DynamicEncoder(in_dim=IN_DIM, hidden_dim=HIDDEN_DIM).to(device)
+
     state = torch.load(BACKBONE_PATH, map_location=device)
-    encoder.load_state_dict(state)
+    if isinstance(state, dict):
+        remapped = {}
+        for k, v in state.items():
+            if k.startswith("encoder."):
+                remapped[k.replace("encoder.", "")] = v
+            else:
+                remapped[k] = v
+        encoder.load_state_dict(remapped, strict=False)
+    else:
+        encoder.load_state_dict(state)
+
     encoder.eval()
-    print("[INFO] Backbone successfully loaded in EVAL mode.")
-else:
-    raise FileNotFoundError(f"Model checkpoint not found at {BACKBONE_PATH}")
+    print("[INFO] Backbone loaded in EVAL mode.")
+
+    rows = []
+    empty_graph_count = 0
+    inference_fail_count = 0
+    nan_rescue_count = 0
+
+    print("[INFO] Starting embedding extraction...")
+    with torch.no_grad():
+        for play_data in tqdm(dataset.plays, desc="Extracting", ncols=100):
+            game_id = int(play_data["game_id"])
+            play_id = int(play_data["play_id"])
+            df = play_data["df"]
+
+            first_frame = int(df["frame_id"].min())
+            df_frame = df[df["frame_id"] == first_frame]
+
+            emb_np = np.zeros(HIDDEN_DIM, dtype=np.float32)
+            graph = build_graph_from_frame(df_frame)
+
+            if graph.num_nodes >= 2 and graph.edge_index.shape[1] > 0:
+                try:
+                    graph = graph.to(device)
+                    node_embs = encoder(graph.x, graph.edge_index, getattr(graph, "edge_type", None), None)
+                    if torch.isnan(node_embs).any():
+                        nan_rescue_count += 1
+                    else:
+                        emb_np = node_embs.mean(dim=0).cpu().numpy()
+                        if np.isnan(emb_np).any():
+                            nan_rescue_count += 1
+                            emb_np = np.zeros(HIDDEN_DIM, dtype=np.float32)
+                except Exception:
+                    inference_fail_count += 1
+            else:
+                empty_graph_count += 1
+
+            row = {
+                "game_id": game_id,
+                "play_id": play_id,
+                "frame_id": first_frame,
+            }
+            for dim_idx, val in enumerate(emb_np):
+                row[f"dim_{dim_idx}"] = float(val)
+            rows.append(row)
+
+    if not rows:
+        print("[WARN] No embeddings were extracted. Check data/model paths.")
+        return
+
+    df_out = pd.DataFrame(rows)
+    df_out.to_parquet(OUTPUT_PATH, index=False)
+
+    zeros = int((df_out["dim_0"] == 0).sum())
+    print("\n[SUCCESS] Extraction complete.")
+    print(f"[INFO] Total processed plays: {len(df_out)}")
+    print(f"[INFO] Embeddings saved to: {OUTPUT_PATH}")
+    print(f"[INFO] Zero-rescued embeddings: {zeros}")
+    print(f"[INFO] Empty/edgeless graphs: {empty_graph_count}")
+    print(f"[INFO] Inference exceptions rescued: {inference_fail_count}")
+    print(f"[INFO] NaN outputs rescued: {nan_rescue_count}")
 
 
-# -----------------------------------------------------------
-# EXTRACTION LOOP
-# -----------------------------------------------------------
-
-embeddings = []
-play_ids = []
-
-print("[INFO] Starting embedding extraction...")
-
-with torch.no_grad():
-    # Loop over the dataloader
-    for batch in tqdm(dataloader, desc="Extracting embeddings", ncols=100):
-        # Skip invalid batches (filtered by collate_fn)
-        if batch[0] is None:
-            continue
-            
-        X_t_batch, X_tp1_batch = batch
-        
-        # Build graph representations from raw tensors
-        graphs_t = build_graphs_from_batch(X_t_batch)
-
-        for g in graphs_t:
-            g = g.to(device)
-            
-            # Forward pass to get node embeddings
-            # We assume edge_type is handled inside the model or graph builder
-            h = encoder(g.x, g.edge_index, getattr(g, "edge_type", None), None)
-            
-            # Mean Pooling: Aggregating node features to get a single vector per play
-            emb = h.mean(dim=0).detach().cpu().numpy()
-
-            # Metadata extraction
-            pid = getattr(g, "play_id", None)
-            
-            play_ids.append(pid)
-            embeddings.append(emb)
-
-
-# -----------------------------------------------------------
-# EXPORT results
-# -----------------------------------------------------------
-
-if len(embeddings) == 0:
-    print("[WARN] No embeddings were extracted. Check your dataset path.")
-else:
-    embeddings = np.stack(embeddings)
-
-    # Create DataFrame with named dimensions
-    cols = [f"dim_{i}" for i in range(embeddings.shape[1])]
-    df = pd.DataFrame(embeddings, columns=cols)
-    df["play_id"] = play_ids
-
-    # Save to Parquet
-    df.to_parquet(OUTPUT_PATH, index=False)
-
-    print(f"\n[INFO] Extraction complete.")
-    print(f"       Total processed plays: {len(df)}")
-    print(f"       Embeddings saved to:   {OUTPUT_PATH}")
+if __name__ == "__main__":
+    main()

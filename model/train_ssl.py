@@ -30,7 +30,7 @@ from torch_geometric.data import Data
 
 # Import Data Helpers
 try:
-    from dataset_dynamic import dataloader, build_graphs_from_batch
+    from dataset_dynamic import get_dataloader, build_graphs_from_batch
 except ImportError as e:
     raise ImportError("Check dataset_dynamic.py exists.") from e
 
@@ -46,7 +46,9 @@ EPOCHS = 400
 BATCH_SIZE = 1024
 LR = 5e-5
 WEIGHT_DECAY = 1e-5
+IN_DIM = 6
 HIDDEN_DIM = 512
+NUM_RELATIONS = 4
 PROJ_DIM = 256
 MASK_PROB = 0.25
 EDGE_DROP_P = 0.1
@@ -65,6 +67,7 @@ np.random.seed(SEED)
 random.seed(SEED)
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+AMP_ENABLED = device.type == "cuda"
 print(f"[INFO] Running on device: {device}")
 
 
@@ -76,6 +79,7 @@ def clone_data(g: Data):
     """Safe deep-copy of PyG Data."""
     g2 = Data(x=g.x.clone(), edge_index=g.edge_index.clone())
     if hasattr(g, "edge_type"): g2.edge_type = g.edge_type.clone()
+    if hasattr(g, "node_side"): g2.node_side = g.node_side.clone()
     if hasattr(g, "frame_id"): g2.frame_id = g.frame_id
     if hasattr(g, "play_id"): g2.play_id = g.play_id
     return g2
@@ -97,6 +101,7 @@ def node_drop(g: Data, p=NODE_DROP_P):
     g.x = g.x[idx]
     g.edge_index = new_ei
     if hasattr(g, "edge_type"): g.edge_type = g.edge_type[mask_e]
+    if hasattr(g, "node_side"): g.node_side = g.node_side[idx]
     return g
 
 def edge_perturb(g: Data, drop_p=EDGE_DROP_P):
@@ -137,7 +142,7 @@ def graph_augment(g: Data):
 # -----------------------------------------------------------
 
 class DynamicEncoder(nn.Module):
-    def __init__(self, in_dim, hidden_dim, num_relations=4, transformer_heads=4):
+    def __init__(self, in_dim, hidden_dim, num_relations=NUM_RELATIONS, transformer_heads=4):
         super().__init__()
         self.rgcn1 = RGCNConv(in_dim, hidden_dim, num_relations)
         self.rgcn2 = RGCNConv(hidden_dim, hidden_dim, num_relations)
@@ -192,9 +197,13 @@ def train_loop(encoder, proj_head, recon_head, dataloader, optimizer, scaler, sc
 
         for batch in pbar:
             if batch[0] is None: continue
-            X_t, X_tp1 = batch
-            graphs_t = build_graphs_from_batch(X_t)
-            graphs_tp1 = build_graphs_from_batch(X_tp1) # Potentially useful for temporal augs
+            if len(batch) >= 4:
+                X_t, X_tp1, side_t, side_tp1 = batch
+            else:
+                X_t, X_tp1 = batch
+                side_t = side_tp1 = None
+
+            graphs_t = build_graphs_from_batch(X_t, side_t)
 
             optimizer.zero_grad()
             batch_losses = []
@@ -204,12 +213,12 @@ def train_loop(encoder, proj_head, recon_head, dataloader, optimizer, scaler, sc
                 v1, v2 = graph_augment(g), graph_augment(g)
                 node_mask = torch.rand(v1.x.size(0), device=device) < MASK_PROB
 
-                with autocast():
+                with autocast(enabled=AMP_ENABLED):
                     h1 = encoder(v1.x, v1.edge_index, getattr(v1, "edge_type", None))
                     h2 = encoder(v2.x, v2.edge_index, getattr(v2, "edge_type", None))
                     
                     z1, z2 = proj_head(h1.mean(dim=0, keepdim=True)), proj_head(h2.mean(dim=0, keepdim=True))
-                    recon_loss = F.mse_loss(recon_head(h1)[node_mask], v1.x[node_mask]) if node_mask.any() else 0.0
+                    recon_loss = F.mse_loss(recon_head(h1)[node_mask], v1.x[node_mask]) if node_mask.any() else torch.tensor(0.0, device=device)
                     batch_losses.append((z1, z2, recon_loss))
 
             if not batch_losses: continue
@@ -218,12 +227,13 @@ def train_loop(encoder, proj_head, recon_head, dataloader, optimizer, scaler, sc
             z2_all = torch.cat([b[1] for b in batch_losses], dim=0)
             r_loss = torch.stack([b[2] for b in batch_losses if isinstance(b[2], torch.Tensor)]).mean()
 
-            with autocast():
+            with autocast(enabled=AMP_ENABLED):
                 loss = info_nce_loss(z1_all, z2_all) + 0.5 * r_loss
 
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(encoder.parameters(), GRAD_CLIP)
+            trainable_params = list(encoder.parameters()) + list(proj_head.parameters()) + list(recon_head.parameters())
+            torch.nn.utils.clip_grad_norm_(trainable_params, GRAD_CLIP)
             scaler.step(optimizer); scaler.update()
 
             total_loss += loss.item()
@@ -241,16 +251,22 @@ def train_loop(encoder, proj_head, recon_head, dataloader, optimizer, scaler, sc
     return loss_history
 
 def main():
-    encoder = DynamicEncoder(6, HIDDEN_DIM).to(device)
+    train_loader = get_dataloader(
+        batch_size=BATCH_SIZE,
+        num_workers=int(os.getenv("NUM_WORKERS", "4")),
+        shuffle=True,
+    )
+
+    encoder = DynamicEncoder(IN_DIM, HIDDEN_DIM).to(device)
     proj = ProjectionHead(HIDDEN_DIM, PROJ_DIM).to(device)
-    recon = ReconstructionHead(HIDDEN_DIM, 6).to(device)
+    recon = ReconstructionHead(HIDDEN_DIM, IN_DIM).to(device)
     
     params = list(encoder.parameters()) + list(proj.parameters()) + list(recon.parameters())
     optimizer = torch.optim.AdamW(params, lr=LR, weight_decay=WEIGHT_DECAY)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS)
-    scaler = GradScaler()
+    scaler = GradScaler(enabled=AMP_ENABLED)
 
-    train_loop(encoder, proj, recon, dataloader, optimizer, scaler, scheduler, EPOCHS, device)
+    train_loop(encoder, proj, recon, train_loader, optimizer, scaler, scheduler, EPOCHS, device)
 
 if __name__ == "__main__":
     main()

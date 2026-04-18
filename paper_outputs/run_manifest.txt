@@ -1,0 +1,16 @@
+Run Manifest
+============
+generated_utc=2026-04-18T07:36:27.056348+00:00
+
+DCI/DIS Source (single source of truth):
+- file=C:\Users\Usuario\Documents\bigdatabowl\metrics_playlevel_baseline.parquet
+- row_count=14108
+- columns=['game_id', 'play_id', 'frame_id', 'cluster_id', 'distance_to_ideal', 'distance_to_second', 'structural_decay_frob', 'spacing_proxy', 'integrity_proxy', 'dci_base', 'dis_base']
+
+Baseline metric generator:
+- script=C:\Users\Usuario\Documents\bigdatabowl\BigDatabowl\scripts\compute_metrics_playlevel.py
+
+Formula definition used:
+- DCI = exp(-lambda * ||z - mu_tight||^2), lambda=1.0
+- DIS = 1 - tanh(lambda * ||A_obs - A_ideal||_F), lambda=1.0
+- In compute_metrics_playlevel.py, ||A_obs - A_ideal||_F is represented as distance_to_ideal in latent space.

@@ -1,0 +1,5 @@
+metric,comparison_a_label,comparison_b_label,delta_direction,w_statistic,p_value,effect_size,significant
+accuracy,baseline,ssl,ssl_minus_baseline,783684.0,1.0367141457006643e-11,-0.17772153811286545,True
+ap,baseline,ssl,ssl_minus_baseline,667465.0,4.893489273839202e-38,-0.3328685657171414,True
+auc,baseline,ssl,ssl_minus_baseline,635588.0,2.5644296308265393e-45,0.3647296351824088,True
+f1,baseline,ssl,ssl_minus_baseline,4.0,0.0,-0.9999960019990005,True

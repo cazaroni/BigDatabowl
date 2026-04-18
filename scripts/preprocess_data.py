@@ -89,6 +89,22 @@ def merge_input_output(input_df, output_df):
     )
 
 
+def deduplicate_tracking_rows(df):
+    """
+    Collapses duplicated player-frame rows by keeping the most complete record.
+    """
+    key_cols = ["game_id", "play_id", "frame_id", "nfl_id"]
+    quality_cols = [col for col in ["player_position", "player_side", "x", "y", "s", "a", "o", "dir"] if col in df.columns]
+    row_quality = df[quality_cols].notna().sum(axis=1) if quality_cols else pd.Series(0, index=df.index)
+
+    return (
+        df.assign(_row_quality=row_quality)
+        .sort_values(key_cols + ["_row_quality"], ascending=[True, True, True, True, False], kind="mergesort")
+        .drop_duplicates(subset=key_cols, keep="first")
+        .drop(columns="_row_quality")
+    )
+
+
 def compress_play(df):
     """
     Selects only the columns required for the SSL backbone model to save memory.
@@ -147,8 +163,12 @@ def main():
         # 2. Merge Timelines
         merged = merge_input_output(input_df, output_df)
         
-        # 3. Fill 'play_direction' (constant per play)
-        merged['play_direction'] = merged.groupby('play_id')['play_direction'].ffill().bfill()
+        # 3. Fill 'play_direction' (constant per game/play, not globally by play_id)
+        merged['play_direction'] = (
+            merged.groupby(['game_id', 'play_id'])['play_direction']
+            .ffill()
+            .bfill()
+        )
         
         # 4. Standardize Direction (Left -> Right)
         merged = flip_play_direction(merged)
@@ -160,6 +180,9 @@ def main():
             how="left",
             validate="m:1"
         )
+
+        # 5b. Collapse duplicated rows from the split input/output timeline.
+        merged = deduplicate_tracking_rows(merged)
 
         # 6. Compress and Store
         for (g, p), play_df in merged.groupby(["game_id", "play_id"]):

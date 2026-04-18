@@ -48,7 +48,11 @@ TARGET_PLAY_ID = 1531
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Absolute path to the real parquet on p037
-RAW_DATA = "/lustre/proyectos/p037/datasets/processed/plays_processed.parquet"
+_default_local_processed = os.path.abspath(os.path.join(BASE_DIR, "..", "plays_processed.parquet"))
+RAW_DATA = os.getenv(
+    "RAW_DATA",
+    _default_local_processed if os.path.exists(_default_local_processed) else "/lustre/proyectos/p037/datasets/processed/plays_processed.parquet",
+)
 
 MODEL_PATH = os.path.join(BASE_DIR, "model", "backbone_ssl_final.pth")
 

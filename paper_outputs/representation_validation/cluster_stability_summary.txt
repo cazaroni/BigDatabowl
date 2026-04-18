@@ -1,0 +1,9 @@
+Archetype Cluster Stability Summary
+===================================
+n_clusters: 8
+n_seeds: 10
+pairwise_comparisons: 45
+mean_ARI: 0.980214
+std_ARI: 0.013804
+target_threshold: 0.85
+stability_claim_supported: True

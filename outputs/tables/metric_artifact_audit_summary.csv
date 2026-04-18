@@ -1,0 +1,4 @@
+metric_source,metric_file,n_plays,dci_mean,dci_sd,dis_mean,dis_sd,dci_dis_pearson_r
+baseline,c:\Users\Usuario\Documents\bigdatabowl\metrics_playlevel_baseline.parquet,14108,0.34591832756996155,0.12592099606990814,0.3873356282711029,0.16947028040885925,0.9288342287383263
+supervised,c:\Users\Usuario\Documents\bigdatabowl\BigDatabowl\metrics_playlevel_supervised.parquet,14108,0.4767872217852046,0.07285609746629917,0.22555150091648102,0.14289745688438416,-0.058963459707797074
+optimized,c:\Users\Usuario\Documents\bigdatabowl\BigDatabowl\metrics_playlevel_optimized.parquet,14108,0.0038200265262275934,0.018953092396259308,0.4365631639957428,0.22940048575401306,0.34818519368713974

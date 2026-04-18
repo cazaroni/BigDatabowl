@@ -176,6 +176,16 @@ def bootstrap_confidence_intervals(
                 "ap_b": b_bs["ap"],
                 "accuracy_b": b_bs["accuracy"],
                 "f1_b": b_bs["f1"],
+                # Explicit delta direction labels (baseline=a, ssl=b)
+                "delta_auc_baseline_minus_ssl": a_bs["auc"] - b_bs["auc"],
+                "delta_ap_baseline_minus_ssl": a_bs["ap"] - b_bs["ap"],
+                "delta_accuracy_baseline_minus_ssl": a_bs["accuracy"] - b_bs["accuracy"],
+                "delta_f1_baseline_minus_ssl": a_bs["f1"] - b_bs["f1"],
+                "delta_auc_ssl_minus_baseline": b_bs["auc"] - a_bs["auc"],
+                "delta_ap_ssl_minus_baseline": b_bs["ap"] - a_bs["ap"],
+                "delta_accuracy_ssl_minus_baseline": b_bs["accuracy"] - a_bs["accuracy"],
+                "delta_f1_ssl_minus_baseline": b_bs["f1"] - a_bs["f1"],
+                # Backward-compatible aliases
                 "delta_auc_a_minus_b": a_bs["auc"] - b_bs["auc"],
                 "delta_ap_a_minus_b": a_bs["ap"] - b_bs["ap"],
                 "delta_accuracy_a_minus_b": a_bs["accuracy"] - b_bs["accuracy"],
@@ -427,13 +437,19 @@ def main() -> None:
             **ssl_metrics,
         },
     ])
+    comp_df["comparison_reference"] = "vs SSL + R-GCN (DCI/DIS head)"
 
     # Add explicit deltas vs SSL+R-GCN row for readability in paper tables
     ref_row = comp_df.loc[comp_df["model"] == "SSL + R-GCN (DCI/DIS head)", ["auc", "ap", "accuracy", "f1"]].iloc[0]
-    comp_df["delta_auc_vs_ssl"] = comp_df["auc"] - ref_row["auc"]
-    comp_df["delta_ap_vs_ssl"] = comp_df["ap"] - ref_row["ap"]
-    comp_df["delta_accuracy_vs_ssl"] = comp_df["accuracy"] - ref_row["accuracy"]
-    comp_df["delta_f1_vs_ssl"] = comp_df["f1"] - ref_row["f1"]
+    comp_df["delta_auc_model_minus_ssl"] = comp_df["auc"] - ref_row["auc"]
+    comp_df["delta_ap_model_minus_ssl"] = comp_df["ap"] - ref_row["ap"]
+    comp_df["delta_accuracy_model_minus_ssl"] = comp_df["accuracy"] - ref_row["accuracy"]
+    comp_df["delta_f1_model_minus_ssl"] = comp_df["f1"] - ref_row["f1"]
+    # Backward-compatible aliases
+    comp_df["delta_auc_vs_ssl"] = comp_df["delta_auc_model_minus_ssl"]
+    comp_df["delta_ap_vs_ssl"] = comp_df["delta_ap_model_minus_ssl"]
+    comp_df["delta_accuracy_vs_ssl"] = comp_df["delta_accuracy_model_minus_ssl"]
+    comp_df["delta_f1_vs_ssl"] = comp_df["delta_f1_model_minus_ssl"]
 
     comp_csv = os.path.join(paths.output_dir, "model_comparison.csv")
     comp_df.to_csv(comp_csv, index=False)
@@ -493,8 +509,8 @@ def main() -> None:
         h = bar.get_height()
         ax.text(bar.get_x() + bar.get_width() / 2, h, f"{h:.4f}", ha="center", va="bottom", fontsize=9)
 
-    delta_auc = comp_df.loc[comp_df["model"] == "Simple GNN + XGBoost", "delta_auc_vs_ssl"].iloc[0]
-    delta_ap = comp_df.loc[comp_df["model"] == "Simple GNN + XGBoost", "delta_ap_vs_ssl"].iloc[0]
+    delta_auc = comp_df.loc[comp_df["model"] == "Simple GNN + XGBoost", "delta_auc_model_minus_ssl"].iloc[0]
+    delta_ap = comp_df.loc[comp_df["model"] == "Simple GNN + XGBoost", "delta_ap_model_minus_ssl"].iloc[0]
     ax.text(
         0.02,
         0.98,

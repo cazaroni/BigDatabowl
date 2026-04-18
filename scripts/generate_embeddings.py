@@ -16,27 +16,56 @@ Key Features:
 """
 
 import os
+import sys
+from pathlib import Path
 import torch
 import pandas as pd
 import numpy as np
 from tqdm import tqdm
-from torch_geometric.data import Data
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = SCRIPT_DIR.parent
+MODEL_DIR = PROJECT_ROOT / "model"
+
+if str(MODEL_DIR) not in sys.path:
+    sys.path.insert(0, str(MODEL_DIR))
 
 # Import model architecture
 from train_ssl import DynamicEncoder, HIDDEN_DIM, IN_DIM
-from dataset_dynamic import DynamicPlayDataset
+from dataset_dynamic import DynamicPlayDataset, build_graph_from_frame, PROCESSED_PATH
 
 # -------------------------------------------------------
 # CONFIGURATION
 # -------------------------------------------------------
-DATA_PATH = "/lustre/proyectos/p037/datasets/processed/plays_processed.parquet"
-MODEL_PATH = "/lustre/home/dante/compartido/models/backbone_ssl_final.pth"
-OUT_PATH = "/lustre/home/dante/compartido/embeddings/embeddings_playlevel.parquet"
+def _first_existing_path(candidates):
+    for c in candidates:
+        if c and os.path.exists(c):
+            return c
+    return None
+
+
+DATA_PATH = os.getenv("DATA_PATH", PROCESSED_PATH)
+_model_candidates = [
+    os.getenv("MODEL_PATH", "").strip(),
+    str(PROJECT_ROOT / "models" / "backbone_ssl_final.pth"),
+    str(PROJECT_ROOT / "models" / "backbone_ssl.pth"),
+    "/lustre/home/dante/compartido/models/backbone_ssl_final.pth",
+    "/lustre/home/dante/compartido/models/backbone_ssl.pth",
+]
+MODEL_PATH = _first_existing_path(_model_candidates)
+OUT_PATH = os.getenv("OUT_PATH", str(PROJECT_ROOT / "embeddings_playlevel.parquet"))
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 def main():
     print(f"[INFO] Running on device: {DEVICE}")
+
+    if MODEL_PATH is None:
+        print("[CRITICAL] Could not locate a backbone checkpoint. Checked:")
+        for c in _model_candidates:
+            if c:
+                print(f"  - {c}")
+        return
 
     # 1. Load Dataset
     print("[INFO] Loading dataset...")
@@ -69,6 +98,10 @@ def main():
     
     print("[INFO] Generating embeddings with sanitation...")
     
+    empty_graph_count = 0
+    inference_fail_count = 0
+    nan_rescue_count = 0
+
     with torch.no_grad():
         for i in tqdm(range(len(dataset.plays)), desc="Processing"):
             play_data = dataset.plays[i]
@@ -80,48 +113,32 @@ def main():
             first_frame = df["frame_id"].min()
             df_frame = df[df["frame_id"] == first_frame]
             
-            # Prepare tensor [N, F]
-            feat_cols = ["x", "y", "s", "a", "o", "dir"]
-            x_np = df_frame[feat_cols].values.astype(np.float32)
-            
-            # --- SANITIZATION STEP 1: INPUTS ---
-            if np.isnan(x_np).any() or np.isinf(x_np).any():
-                x_np = np.nan_to_num(x_np, nan=0.0, posinf=0.0, neginf=0.0)
-            
-            x_tensor = torch.tensor(x_np)
-            
             # Default embedding (zeros) in case of graph failure
             emb_np = np.zeros(HIDDEN_DIM, dtype=np.float32)
-            
-            if x_tensor.shape[0] >= 2:
-                # Build Graph (Dynamic edges < 10 yards)
-                pos = x_tensor[:, :2]
-                dist = torch.cdist(pos, pos, p=2)
-                edge_index = (dist < 10.0).nonzero(as_tuple=False).T
-                mask = edge_index[0] != edge_index[1]
-                edge_index = edge_index[:, mask]
 
-                # --- SANITIZATION STEP 2: EMPTY GRAPHS ---
-                if edge_index.shape[1] > 0:
-                    edge_type = torch.zeros(edge_index.size(1), dtype=torch.long, device=DEVICE)
-                    data = Data(x=x_tensor, edge_index=edge_index).to(DEVICE)
-                    
-                    try:
-                        node_embs = encoder(data.x, data.edge_index, edge_type, None)
-                        
-                        # Check for NaNs immediately after inference
-                        if torch.isnan(node_embs).any():
-                            pass # Silent fail, keep zeros
-                        else:
-                            graph_emb = node_embs.mean(dim=0)
-                            emb_np = graph_emb.cpu().numpy()
-                            
-                            # --- SANITIZATION STEP 3: OUTPUTS ---
-                            if np.isnan(emb_np).any():
-                                emb_np = np.zeros(HIDDEN_DIM, dtype=np.float32)
+            graph = build_graph_from_frame(df_frame)
 
-                    except Exception:
-                        pass # Skip erroneous graph
+            if graph.num_nodes >= 2 and graph.edge_index.shape[1] > 0:
+                try:
+                    graph = graph.to(DEVICE)
+                    node_embs = encoder(graph.x, graph.edge_index, getattr(graph, "edge_type", None), None)
+
+                    # Check for NaNs immediately after inference
+                    if torch.isnan(node_embs).any():
+                        nan_rescue_count += 1
+                    else:
+                        graph_emb = node_embs.mean(dim=0)
+                        emb_np = graph_emb.cpu().numpy()
+
+                        # --- SANITIZATION STEP 3: OUTPUTS ---
+                        if np.isnan(emb_np).any():
+                            nan_rescue_count += 1
+                            emb_np = np.zeros(HIDDEN_DIM, dtype=np.float32)
+
+                except Exception:
+                    inference_fail_count += 1
+            else:
+                empty_graph_count += 1
 
             # Store result
             row = {
@@ -150,6 +167,9 @@ def main():
     zeros = (df_out["dim_0"] == 0).sum()
     print(f"   -> Plays with NaN: {nans}")
     print(f"   -> Plays with Zeros (Rescued): {zeros}")
+    print(f"   -> Empty/edgeless graphs skipped to zero embedding: {empty_graph_count}")
+    print(f"   -> Inference exceptions rescued to zero embedding: {inference_fail_count}")
+    print(f"   -> NaN outputs rescued to zero embedding: {nan_rescue_count}")
 
 if __name__ == "__main__":
     main()

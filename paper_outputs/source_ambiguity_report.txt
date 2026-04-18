@@ -1,0 +1,27 @@
+Paper Submission Output Notes
+==============================
+
+Expected and found sources:
+- Expected per-frame case-study files referenced in scripts were not present locally.
+- Found play-level source: metrics_playlevel_baseline.parquet (frame_id constant 1).
+- DCI/DIS values are sourced only from baseline columns dci_base/dis_base.
+- Play-level baseline snapshots do not provide second-by-second trajectories.
+
+Case-study play selection used for CSV exports:
+- case_study_1_dci_dis.csv -> game_id=2023111911, play_id=3785
+- case_study_2_dci_dis.csv -> game_id=2023122502, play_id=1531
+- case_study_3_dci_dis.csv -> game_id=2023111910, play_id=3110
+
+Additional notes:
+- Expected source not found in repository: ravens_play_1531_data.csv
+- Expected source not found in repository: vikings_play_79_data.csv
+- Expected source not found in repository: seahawks_play_101_data.csv
+- Expected source not available locally: /lustre/proyectos/p037/datasets/processed/plays_processed.parquet
+- Added fixed case-study play: game_id=2023111911, play_id=3785 (Known reference play from run request.)
+- Added fixed case-study play: game_id=2023122502, play_id=1531 (Ravens case play referenced in animation pipeline/docs.)
+- SEA play inferred as nearest to case-study team means: game_id=2023111910, play_id=3110.
+- Case-study selection computed from local baseline/supplementary files.
+
+Team-level table provenance:
+- Latest preexisting team summary CSV in repo: imgs/def_elite_actual_team_stats.csv (2026-03-09).
+- Generated updated team_dci_dis_table.csv from local source metrics and supplementary data.

@@ -1,0 +1,6 @@
+Metric,Value
+Overall Cluster Purity,0.32130450194966326
+Macro-Averaged ARI (coverage one-vs-rest),0.0005581623939865184
+Overall ARI (coverage type vs cluster_id),0.005544111390541128
+N Plays,14105.0
+N Coverage Labels,8.0

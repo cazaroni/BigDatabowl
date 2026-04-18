@@ -1,0 +1,6 @@
+Representation Validation Notes
+===============================
+Coverage labels available; using coverage type.
+No persisted epoch-level training logs were found in local notebook/script artifacts; reconstruction loss CSV uses epoch grid with NaN loss values.
+Cluster stability computed with n_clusters=8, seeds=10.
+Mean ARI=0.980214, Std=0.013804.

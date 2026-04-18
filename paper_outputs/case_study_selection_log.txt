@@ -1,0 +1,17 @@
+Case Study Play Selection Log
+============================
+
+Selected plays (ordered):
+- case_study_1: game_id=2023111911, play_id=3785
+- case_study_2: game_id=2023122502, play_id=1531
+- case_study_3: game_id=2023111910, play_id=3110
+
+Selection notes:
+- Expected source not found in repository: ravens_play_1531_data.csv
+- Expected source not found in repository: vikings_play_79_data.csv
+- Expected source not found in repository: seahawks_play_101_data.csv
+- Expected source not available locally: /lustre/proyectos/p037/datasets/processed/plays_processed.parquet
+- Added fixed case-study play: game_id=2023111911, play_id=3785 (Known reference play from run request.)
+- Added fixed case-study play: game_id=2023122502, play_id=1531 (Ravens case play referenced in animation pipeline/docs.)
+- SEA play inferred as nearest to case-study team means: game_id=2023111910, play_id=3110.
+- Case-study selection computed from local baseline/supplementary files.
